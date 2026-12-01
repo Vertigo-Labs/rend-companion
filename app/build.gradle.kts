@@ -33,11 +33,13 @@ android {
     defaultConfig {
         applicationId = "com.projectrend.companion"
         minSdk = 24
-        // 29 on purpose: Android 10 then keeps plain-path access to the game's folder
-        // (requestLegacyExternalStorage). Sideloaded, so no store target floor applies.
-        targetSdk = 29
-        versionCode = 1
-        versionName = "1.0.0"
+        // Play Protect warns about a sideloaded app whose target is more than two levels below the
+        // device's Android version, so keep this current. Android 10 still gets plain-path access to
+        // the game's folder: requestLegacyExternalStorage is honored on an Android 10 device whatever
+        // the target, and Android 11+ reaches the folder by grant or root either way.
+        targetSdk = 35
+        versionCode = 2
+        versionName = "1.0.1"
     }
 
     signingConfigs {
@@ -68,8 +70,6 @@ android {
     }
 
     lint {
-        // targetSdk 29 is deliberate (see above).
-        disable += setOf("ExpiredTargetSdkVersion", "OldTargetApi")
         abortOnError = false
     }
 }

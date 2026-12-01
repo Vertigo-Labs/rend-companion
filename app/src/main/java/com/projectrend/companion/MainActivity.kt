@@ -22,6 +22,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -99,7 +100,17 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         window.navigationBarColor = Tokens.background
         window.setBackgroundDrawable(ColorDrawable(Tokens.background))
-        setContentView(build(resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE))
+        val content = build(resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        // Android 15 draws apps edge to edge, under the status and navigation bars: pad by them.
+        if (Build.VERSION.SDK_INT >= 35) {
+            val base = intArrayOf(content.paddingLeft, content.paddingTop, content.paddingRight, content.paddingBottom)
+            content.setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                v.setPadding(base[0] + bars.left, base[1] + bars.top, base[2] + bars.right, base[3] + bars.bottom)
+                insets
+            }
+        }
+        setContentView(content)
     }
 
     override fun onResume() {
@@ -599,9 +610,9 @@ class MainActivity : Activity() {
         problemText.text = problem ?: ""
         problemText.visibility = if (problem != null && running) View.VISIBLE else View.GONE
 
-        // Through Android 11 this app runs with legacy storage, where both reading the game's folder
-        // and writing Download/RendCompanion go through the storage permission.
-        val needsStoragePermission = Build.VERSION.SDK_INT <= Build.VERSION_CODES.R &&
+        // Through Android 10 the app runs with legacy storage, where both reading the game's folder
+        // and writing Download/RendCompanion go through the storage permission. From 11 it does nothing.
+        val needsStoragePermission = Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q &&
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
         val game = currentGame()
         accessValue.text = accessLabel(game)
@@ -673,6 +684,12 @@ class MainActivity : Activity() {
             RecorderService.stop(this)
         } else {
             settings.recording = true
+            // Android 13+: without this the recorder still runs, but its notification is hidden.
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFICATIONS)
+            }
             RecorderService.start(this)
         }
         ui.postDelayed({ render() }, 300)
@@ -772,6 +789,7 @@ class MainActivity : Activity() {
         private const val REQ_STORAGE = 1
         private const val REQ_GAME_TREE = 2
         private const val REQ_OUTPUT_TREE = 3
+        private const val REQ_NOTIFICATIONS = 4
         /** COINS_SUFFIXES in src/lib/constants.ts. */
         private val SUFFIXES = listOf("", "K", "M", "B", "T", "q", "Q", "s", "S", "O", "N", "D", "aa", "ab", "ac", "ad", "ae")
     }

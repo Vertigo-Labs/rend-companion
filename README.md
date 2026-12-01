@@ -41,7 +41,7 @@ real exports; they carry a Tower ID.
 
 | Android | Route |
 | --- | --- |
-| 10 and older | Storage permission, plain path (`targetSdk 29` keeps legacy storage on 10) |
+| 10 and older | Storage permission, plain path (an Android 10 device honors `requestLegacyExternalStorage`) |
 | 11 and 12 | Grant Game Folder: the system picker grants `Android/data/com.TechTreeGames.TheTower/files`, the same grant FolderSync uses |
 | 13 and later | Root, when the cloud phone offers it |
 

@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Android 10 and older read the game's folder as a plain path with these; on 11 (legacy storage
-         under targetSdk 29) they also let the app write Download/RendCompanion. -->
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <!-- Android 10 and older read the game's folder as a plain path, and write
+         Download/RendCompanion, with these. From 11 the app writes its own files there unasked. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- specialUse, not dataSync: Android 15 caps dataSync services at 6 hours a day and bars them
+         from starting at boot, and the recorder runs as long as the game does. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
@@ -27,7 +31,12 @@
 
         <service
             android:name=".RecorderService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Records each export the game writes, while the game runs, for the player's own stats app" />
+        </service>
 
         <receiver
             android:name=".BootReceiver"

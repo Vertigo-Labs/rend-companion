@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -73,7 +74,11 @@ class RecorderService : Service() {
         thread = HandlerThread("recorder", Process.THREAD_PRIORITY_BACKGROUND).also { it.start() }
         handler = Handler(thread.looper)
         createChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        }
         settings.listen(settingsChanged)
         handler.post(loop)
         running = true
