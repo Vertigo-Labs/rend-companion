@@ -6,9 +6,11 @@ A sideloaded app for cloud phones. It reads The Tower's `tool_export.json` each 
 rewrites it (about every 5 minutes) and appends each reading to one timeline file,
 `Download/RendCompanion/rend_timeline.json.gz` (the last 7 days by default), with a copy of the
 export beside it. The player's FolderSync pair uploads that folder to Drive, and Rend replays the
-readings into Run Monitor when it next reads the Drive folder. A private 90-day archive stays on
-the phone for longer gaps (Send Archive To Sync Folder). File format:
-[FORMAT.md](FORMAT.md).
+readings into Run Monitor when it next reads the Drive folder. From Rend 1.8.13 the timeline alone
+keeps Rend fed: its newest reading is imported as the export, and the readings Rend did not see
+fill in the days of progress history, battle reports and tournament placements it missed. A
+private 90-day archive stays on the phone for longer gaps (Send Archive To Sync Folder). File
+format: [FORMAT.md](FORMAT.md).
 
 No support libraries: plain Android framework plus Kotlin, so the APK is under 1 MB.
 
@@ -46,7 +48,8 @@ real exports; they carry a Tower ID.
 | 13 and later | Root, when the cloud phone offers it |
 
 Output goes to `Download/RendCompanion` by default, with a copy of `tool_export.json` (only a
-copy of an export that parsed, so never a half-written one). Any app may create its own files in
+copy of an export that parsed, so never a half-written one). Rend 1.8.13 and later do not need the
+copy; it stays on for older versions (Copy tool_export.json Here). Any app may create its own files in
 Download, and a sync tool reads that folder with ordinary storage access, so FolderSync no longer
 needs the `Android/data` grant. Reading the game's folder still needs the route above. The Output
 section can instead write beside the export (the old behaviour) or into any folder the player picks.

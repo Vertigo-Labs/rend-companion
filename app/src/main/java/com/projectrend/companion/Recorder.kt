@@ -155,10 +155,13 @@ class Recorder(
         val target = open ?: Segment(Segment.FILE_NAME, appVersion).also { segment = it }
         target.add(seen, root, exportedAt)
         // Trim in batches (an eighth of the window past due) so the file is compressed afresh a few
-        // times a day, not on every reading.
+        // times a day, not on every reading. Another account's newest reading stays as long as the
+        // archive keeps readings.
         val windowMs = windowHours * HOUR_MS
         val oldest = target.oldestSeen
-        if (oldest != null && oldest < seen - windowMs - windowMs / 8) target.trimBefore(seen - windowMs)
+        if (oldest != null && oldest < seen - windowMs - windowMs / 8) {
+            target.trimBefore(seen - windowMs, seen - Archive.KEEP_DAYS * DAY_MS)
+        }
         val file = target.bytes()
         output.writeReplacing(target.name, file)
         Status.lastReadAt = seen

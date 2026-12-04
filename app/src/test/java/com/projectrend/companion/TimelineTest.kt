@@ -153,6 +153,74 @@ class TimelineTest {
         assertEquals(write(export("t360", 360)), write(Segment.load(Segment.FILE_NAME, out.files[Segment.FILE_NAME]!!)!!.last!!))
     }
 
+    private fun framesIn(gz: ByteArray) = ((parse(gunzip(gz)) as JV.Obj).map["frames"] as JV.Arr).list.map { it as JV.Obj }
+    private fun seensOf(frames: List<JV.Obj>) = frames.map { (it.map["seen"] as JV.Num).token.toLong() }
+
+    /** Rend reads each account's newest reading as its export: a second account played on the
+     *  phone keeps that reading, as a full export ahead of the window, through trims and restarts. */
+    @Test
+    fun trimKeepsAnotherAccountsNewestReading() {
+        var clock = 1_796_000_000_000L
+        val out = MemoryFolder()
+        val rec = Recorder("test") { clock }
+        for (i in 1..3) {
+            clock += 5 * 60_000
+            rec.record(export("o$i", i, id = "OTHER"), out, windowHours = 24)
+        }
+        for (i in 1..360) {
+            clock += 5 * 60_000
+            rec.record(export("t$i", i), out, windowHours = 24)
+        }
+        val frames = framesOf(out)
+        val seens = seensOf(frames)
+        assertEquals(write(export("o3", 3, id = "OTHER")), write(frames[0].map["full"]!!))
+        assertTrue(frames[1].map.containsKey("full"))
+        assertTrue(seens[1] >= clock - 27 * hour)
+        assertTrue(frames.drop(2).all { it.map.containsKey("ops") })
+        assertEquals(seens.sorted(), seens)
+
+        // A restart finds the held reading and trims the window around it.
+        val second = Recorder("test") { clock }
+        for (i in 361..720) {
+            clock += 5 * 60_000
+            second.record(export("t$i", i), out, windowHours = 24)
+        }
+        val after = framesOf(out)
+        assertEquals(write(export("o3", 3, id = "OTHER")), write(after[0].map["full"]!!))
+        assertTrue(seensOf(after)[1] >= clock - 27 * hour)
+        assertEquals(write(export("t720", 720)), write(Segment.load(Segment.FILE_NAME, out.files[Segment.FILE_NAME]!!)!!.last!!))
+    }
+
+    /** A held reading goes once its account is read again in the window, or once it is older than
+     *  the hold; while it is all that is before the window, a trim changes nothing. */
+    @Test
+    fun aHeldReadingGoesWhenItsAccountReturnsOrAges() {
+        fun started(): Segment = Segment().apply {
+            add(1_000, export("o1", 1, id = "OTHER"), "o1")
+            add(2_000, export("t1", 1), "t1")
+            add(3_000, export("t2", 2), "t2")
+        }
+        val seg = started()
+        assertTrue(seg.trimBefore(2_500, holdSince = 0))
+        val frames = framesIn(seg.bytes())
+        assertEquals(listOf(1_000L, 3_000L), seensOf(frames))
+        assertEquals(write(export("o1", 1, id = "OTHER")), write(frames[0].map["full"]!!))
+        assertEquals(write(export("t2", 2)), write(frames[1].map["full"]!!))
+        assertEquals(3_000L, seg.oldestSeen)
+        assertEquals(3_000L, Segment.load(Segment.FILE_NAME, seg.bytes())!!.oldestSeen)
+        assertFalse(seg.trimBefore(2_500, holdSince = 0))
+        assertTrue(seg.trimBefore(2_500, holdSince = 1_500))
+        assertEquals(listOf(3_000L), seensOf(framesIn(seg.bytes())))
+
+        val back = started()
+        back.trimBefore(2_500, holdSince = 0)
+        back.add(4_000, export("o2", 2, id = "OTHER"), "o2")
+        back.add(5_000, export("t3", 3), "t3")
+        assertTrue(back.trimBefore(3_500, holdSince = 0))
+        assertEquals(listOf(4_000L, 5_000L), seensOf(framesIn(back.bytes())))
+        assertEquals(write(export("t3", 3)), write(back.last!!))
+    }
+
     @Test
     fun restartReopensTheFile() {
         var clock = 1_796_000_000_000L

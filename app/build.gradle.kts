@@ -38,8 +38,8 @@ android {
         // the game's folder: requestLegacyExternalStorage is honored on an Android 10 device whatever
         // the target, and Android 11+ reaches the folder by grant or root either way.
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
     }
 
     signingConfigs {

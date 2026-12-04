@@ -20,6 +20,11 @@ the time the computer is off. Readings older than the window are trimmed in batc
 of the window is past due), and the first reading kept becomes a full export. A companion restart
 reopens the file and keeps appending.
 
+Rend reads each account's newest reading as that account's export, so a trim never drops one: when
+the phone plays more than one account, the newest reading of an account not read within the window
+stays too, as a full export ahead of the window, until that account is read again or the reading
+is 90 days old.
+
 Why a window and not everything: Drive has no append, so the sync tool uploads the whole file each
 time it changes. The file is about 80 KB for its opening export plus 1 to 3 KB per later reading
 (gzip), roughly 0.5 MB per day held: about 4 MB at 7 days, re-uploaded every few minutes. Ninety
@@ -70,6 +75,7 @@ A segment is gzip of UTF-8 JSON:
 - The first frame of every file is `full`, so each file decodes on its own. A later frame
   is `full` too when the export belongs to another Tower ID than the frame before, so one
   account's frames are never diffed from another's.
+- Frames are in `seen` order. Readings a trim held for other accounts come first, each `full`.
 - Every other frame is `ops` against the previous frame of the same segment, applied in order:
   - `["s", path, value]` sets `path` to `value`. The parent always exists; an array index equal to
     the array length appends.

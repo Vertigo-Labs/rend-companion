@@ -143,9 +143,12 @@ object TimelineDiff {
  * a few times a day. The result is an ordinary gzip file any reader decompresses.
  */
 class Segment(val name: String = FILE_NAME, private val appVersion: String = "?") {
-    /** Each frame's JSON object as written, and when it was read. */
+    /** Each frame's JSON object as written, when it was read, and its export's Tower ID. */
     private val texts = ArrayList<ByteArray>()
     private val seens = ArrayList<Long>()
+    private val ids = ArrayList<String?>()
+    /** How many frames at the front are other accounts' newest readings, kept past the window. */
+    private var held = 0
 
     private val body = ByteArrayOutputStream(128 * 1024)
     private var deflater: Deflater? = null
@@ -154,7 +157,8 @@ class Segment(val name: String = FILE_NAME, private val appVersion: String = "?"
     private val chunk = ByteArray(16 * 1024)
 
     val frameCount: Int get() = texts.size
-    val oldestSeen: Long? get() = seens.firstOrNull()
+    /** When the window's oldest reading was read: other accounts' held readings do not count. */
+    val oldestSeen: Long? get() = seens.getOrNull(held) ?: seens.firstOrNull()
     var last: JV? = null
         private set
     var lastExportedAt: String? = null
@@ -170,6 +174,7 @@ class Segment(val name: String = FILE_NAME, private val appVersion: String = "?"
         compress(if (texts.isEmpty()) headerBytes(appVersion, name) + text else COMMA + text)
         texts.add(text)
         seens.add(seen)
+        ids.add(id)
         last = export
         lastExportedAt = exportedAt
         towerId = id
@@ -178,25 +183,54 @@ class Segment(val name: String = FILE_NAME, private val appVersion: String = "?"
     /**
      * Drop the readings before [cutoff], always keeping the newest. The first one kept becomes a
      * full export (rebuilt by applying the ops up to it), and the file is compressed afresh.
-     * Returns whether anything was dropped.
+     *
+     * Another account played on this phone keeps its newest reading, read since [holdSince], as a
+     * full export ahead of the window: Rend reads each account's newest reading as its export, so
+     * an account not played for a week does not drop out of the file. It goes once that account is
+     * read again or the reading is older than [holdSince]. Returns whether anything changed.
      */
-    fun trimBefore(cutoff: Long): Boolean {
+    fun trimBefore(cutoff: Long, holdSince: Long): Boolean {
         if (texts.size < 2) return false
-        var keep = seens.indexOfFirst { it >= cutoff }
-        if (keep < 0) keep = texts.size - 1
-        if (keep == 0) return false
+        val keep = (held until texts.size).firstOrNull { seens[it] >= cutoff } ?: (texts.size - 1)
+        val inWindow = ids.subList(keep, ids.size).filterNotNull().toHashSet()
+        val newestBefore = HashMap<String, Int>()
+        for (i in 0 until keep) ids[i]?.takeIf { it !in inWindow }?.let { newestBefore[it] = i }
+        val hold = newestBefore.values.filter { seens[it] >= holdSince }.sorted()
+        // Nothing before the window but the readings it keeps: the first window reading follows
+        // another account's, so it is already a full export.
+        if (hold.size == keep) return false
+        val keptTexts = ArrayList<ByteArray>(hold.size + texts.size - keep)
+        val keptSeens = ArrayList<Long>(keptTexts.size)
+        val keptIds = ArrayList<String?>(keptTexts.size)
+        val holding = hold.toHashSet()
         var state: JV? = null
-        for (i in 0..keep) state = step(state, Json.parse(String(texts[i], Charsets.UTF_8)) as JV.Obj)
-        val sb = StringBuilder(700 * 1024).append("{\"seen\":").append(seens[keep]).append(",\"full\":")
-        Json.write(state!!, sb)
-        sb.append('}')
-        val first = sb.toString().toByteArray(Charsets.UTF_8)
-        val keptTexts = listOf(first) + texts.subList(keep + 1, texts.size)
-        val keptSeens = seens.subList(keep, seens.size).toList()
+        for (i in 0..keep) {
+            state = step(state, Json.parse(String(texts[i], Charsets.UTF_8)) as JV.Obj)
+            // Written now: the ops after it change the state in place.
+            if (i == keep || i in holding) {
+                keptTexts.add(frameText(seens[i], state, null))
+                keptSeens.add(seens[i])
+                keptIds.add(ids[i])
+            }
+        }
+        keptTexts.addAll(texts.subList(keep + 1, texts.size))
+        keptSeens.addAll(seens.subList(keep + 1, seens.size))
+        keptIds.addAll(ids.subList(keep + 1, ids.size))
         texts.clear(); texts.addAll(keptTexts)
         seens.clear(); seens.addAll(keptSeens)
+        ids.clear(); ids.addAll(keptIds)
+        held = hold.size
         recompress()
         return true
+    }
+
+    /** Leading frames that are their account's newest reading: what a trim held (see [trimBefore]). */
+    private fun leadingHeld(): Int {
+        val newest = HashMap<String, Int>()
+        ids.forEachIndexed { i, id -> if (id != null) newest[id] = i }
+        var n = 0
+        while (n < ids.size - 1 && ids[n]?.let { newest[it] } == n) n++
+        return n
     }
 
     /** The whole file as it stands: everything compressed so far, then the closing tail. */
@@ -353,10 +387,12 @@ class Segment(val name: String = FILE_NAME, private val appVersion: String = "?"
                     seg.texts.add(Json.write(f).toString().toByteArray(Charsets.UTF_8))
                     seg.seens.add(seen)
                     state = step(state, f)
+                    seg.ids.add(ExportFields.towerId(state))
                 }
                 seg.last = state
                 seg.lastExportedAt = state?.let { ExportFields.string(it, "ExportedAt") }
                 seg.towerId = state?.let { ExportFields.towerId(it) }
+                seg.held = seg.leadingHeld()
                 seg.recompress()
                 seg
             }
