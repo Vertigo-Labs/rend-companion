@@ -44,8 +44,16 @@ real exports; they carry a Tower ID.
 | Android | Route |
 | --- | --- |
 | 10 and older | Storage permission, plain path (an Android 10 device honors `requestLegacyExternalStorage`) |
-| 11 and 12 | Grant Game Folder: the system picker grants `Android/data/com.TechTreeGames.TheTower/files`, the same grant FolderSync uses |
-| 13 and later | Root, when the cloud phone offers it |
+| 11 to 14 | Grant Game Folder: the phone's own file picker grants `Android/data/com.TechTreeGames.TheTower/files`, the same grant FolderSync uses. Root when the picker refuses |
+| 15 and later | Root, when the cloud phone offers it: Android hides the folder from every picker |
+
+Which picker answers matters on 11 to 14. Google's copy (`com.google.android.documentsui`), updated
+through Play system updates, has refused to open inside `Android/data` since late 2023 and opens
+the last folder used instead. The phone's own copy (`com.android.documentsui`) stays as the phone's
+Android image built it and still grants the folder. A phone can carry both, with Google's as the
+default, so Grant Game Folder asks the phone's own picker first. A grant that does not reach the
+game's folder is dropped, and the next tap tries the phone's other picker. The game's package
+folder works too: the app reads its `files` folder.
 
 Output goes to `Download/RendCompanion` by default, with a copy of `tool_export.json` (only a
 copy of an export that parsed, so never a half-written one). Rend 1.8.13 and later do not need the

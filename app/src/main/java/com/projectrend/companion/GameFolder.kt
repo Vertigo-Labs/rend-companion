@@ -10,9 +10,11 @@ import java.io.IOException
  * A folder the app reads the export from or writes segments to, however the phone lets us reach it.
  *
  * The Tower writes tool_export.json to Android/data/com.TechTreeGames.TheTower/files. Android 10
- * and older let any app with storage permission read that folder as a plain path. Android 11 and 12
- * hide it, but the system file picker will grant one folder of it (the same grant FolderSync asks
- * for). Android 13 and later block even that, so a rooted cloud phone is the only way in there.
+ * and older let any app with storage permission read that folder as a plain path. Android 11 to 14
+ * hide it, but a file picker opened straight at the game's folder will grant it (the same grant
+ * FolderSync asks for). Only the phone's own picker still does: Google's copy, updated through Play
+ * system updates, has refused since late 2023 (see [pickerOrder]). Android 15 and later hide the
+ * folder from every picker, so a rooted cloud phone is the only way in there.
  */
 interface GameFolder {
     val label: String
@@ -32,6 +34,31 @@ const val GAME_PACKAGE = "com.TechTreeGames.TheTower"
 const val EXPORT_NAME = "tool_export.json"
 const val TEMP_NAME = ".rtl-writing.tmp"
 const val GAME_FILES_RELATIVE = "Android/data/$GAME_PACKAGE/files"
+
+/** The phone's own file picker, as built into its Android image. */
+const val BUILT_IN_PICKER = "com.android.documentsui"
+
+/**
+ * The file pickers to offer Grant Game Folder, in order: the phone's own first, then the rest as
+ * Android listed them. Google's picker (com.google.android.documentsui) is updated through Play
+ * system updates, and since late 2023 it refuses to open inside Android/data: it opens the last
+ * folder used instead. The phone's own copy stays as its Android image built it, and through
+ * Android 14 it still opens the game's folder and grants it. A phone can carry both, with Google's
+ * as the default.
+ */
+fun pickerOrder(packages: List<String>): List<String> =
+    packages.distinct().sortedBy { if (it == BUILT_IN_PICKER) 0 else 1 }
+
+/**
+ * Whether a granted folder's document id names the game's folder (its package folder or the files
+ * folder inside it), so a grant is kept before the game has written its first export. The system
+ * storage provider's ids look like "primary:Android/data/<package>/files".
+ */
+fun isGameFolderDocId(docId: String): Boolean {
+    val path = docId.substringAfter(':').trim('/').lowercase(java.util.Locale.ROOT)
+    val pkg = "android/data/" + GAME_PACKAGE.lowercase(java.util.Locale.ROOT)
+    return path == pkg || path.endsWith("/$pkg") || path == "$pkg/files" || path.endsWith("/$pkg/files")
+}
 
 class DirectFolder(private val dir: File) : GameFolder {
     override val label: String get() = dir.absolutePath
@@ -146,7 +173,8 @@ class TreeFolder(private val context: Context, private val treeUri: Uri) : GameF
     fun canReadExport(): Boolean = try { find(EXPORT_NAME) != null } catch (_: Exception) { false }
 
     companion object {
-        /** Where the picker should open: the game's files folder, which Android 11 and 12 allow. */
+        /** Where the picker should open: the game's files folder, which the phone's own picker
+         *  allows through Android 14. */
         fun gameFolderHint(): Uri = DocumentsContract.buildDocumentUri(
             "com.android.externalstorage.documents", "primary:$GAME_FILES_RELATIVE",
         )
@@ -232,7 +260,7 @@ object RootShell {
     }
 }
 
-/** The game's folder read through `su`, for rooted cloud phones on Android 13 and later. */
+/** The game's folder read through `su`, for rooted cloud phones whose picker will not grant it. */
 class RootFolder(private val context: Context, private val path: String) : GameFolder {
     override val label: String get() = "$path (root)"
 

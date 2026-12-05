@@ -2,6 +2,7 @@ package com.projectrend.companion
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -79,6 +80,11 @@ class MainActivity : Activity() {
     private var archiveCheckedAt = 0L
     private val pollSegment = ArrayList<Pair<Int, TextView>>()
     private val keepSegment = ArrayList<Pair<Int, TextView>>()
+    /** Why the last try at access failed (a picker that did not grant the game's folder, root
+     *  refused). Shown in place of the setup hint until the game's folder can be read. */
+    private var accessProblem: String? = null
+    /** Pickers that came back without the game's folder; the next Grant Game Folder tries the next. */
+    private var pickerMisses = 0
 
     private val refresh = object : Runnable {
         override fun run() {
@@ -443,7 +449,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(rootChip)
-            addView(text("Android 13 and later", 14f, Tokens.mutedForeground).apply { setPadding(dpi(12), 0, 0, 0) })
+            val needed = if (Build.VERSION.SDK_INT >= 35) "Android 15 and later" else "When the picker refuses"
+            addView(text(needed, 14f, Tokens.mutedForeground).apply { setPadding(dpi(12), 0, 0, 0) })
         }, lp(top = 12))
     }
 
@@ -615,19 +622,23 @@ class MainActivity : Activity() {
         val needsStoragePermission = Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q &&
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
         val game = currentGame()
+        if (game != null) accessProblem = null
+        val accessIssue = accessProblem
+        // Android 15 hides Android/data from every file picker (ExternalStorageProvider), so no grant works.
+        val pickerBlocked = Build.VERSION.SDK_INT >= 35
         accessValue.text = accessLabel(game)
         accessValue.setTextColor(if (game == null) Tokens.amber else Tokens.foreground)
         folderValue.text = game?.label ?: GAME_FILES_RELATIVE
         accessNotice.text = when {
             game != null -> ""
             needsStoragePermission -> "Allow storage access to read the game's folder."
-            Build.VERSION.SDK_INT >= 33 && !settings.useRoot ->
-                "Android ${Build.VERSION.RELEASE} blocks the game's folder. Use root if the cloud phone offers it, or try Grant Game Folder."
+            accessIssue != null -> accessIssue
+            pickerBlocked -> "Android ${Build.VERSION.RELEASE} hides the game's folder from other apps. Use root if the cloud phone offers it."
             else -> "Tap Grant Game Folder, open the game's files folder, then Use This Folder."
         }
         accessNotice.visibility = if (game == null) View.VISIBLE else View.GONE
         storageButton.visibility = if (needsStoragePermission) View.VISIBLE else View.GONE
-        grantButton.visibility = if (game is DirectFolder || game is RootFolder) View.GONE else View.VISIBLE
+        grantButton.visibility = if (game is TreeFolder || (game == null && !pickerBlocked)) View.VISIBLE else View.GONE
         val rootOn = settings.useRoot
         rootChip.setTextColor(if (rootOn) Tokens.primaryForeground else Tokens.mutedForeground)
         pressable(rootChip, if (rootOn) Tokens.primary else Tokens.background, if (rootOn) Tokens.primary else Tokens.border, 999f)
@@ -714,9 +725,7 @@ class MainActivity : Activity() {
         } else if (RootFolder.available()) {
             settings.useRoot = true
         } else {
-            accessNotice.visibility = View.VISIBLE
-            accessNotice.text = "Root was not granted. Turn on root for Rend Companion in the cloud phone's settings."
-            return
+            accessProblem = "Root was not granted. Turn on root for Rend Companion in the cloud phone's settings."
         }
         render()
     }
@@ -733,7 +742,74 @@ class MainActivity : Activity() {
         if (hint != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) putExtra(DocumentsContract.EXTRA_INITIAL_URI, hint)
     }
 
-    private fun pickGameFolder() = startActivityForResult(treeIntent(TreeFolder.gameFolderHint()), REQ_GAME_TREE)
+    /** The file pickers on this phone, the phone's own first (see [pickerOrder]). */
+    private fun treePickers(): List<String> = try {
+        @Suppress("DEPRECATION")
+        val found = packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),
+            PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_ALL,
+        )
+        pickerOrder(found.map { it.activityInfo.packageName })
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    /** Opens a picker at the game's folder: the phone's own first, then after each miss the next. */
+    private fun pickGameFolder() {
+        val pickers = treePickers()
+        val intent = treeIntent(TreeFolder.gameFolderHint())
+        // One picker is the default anyway; naming it would only break a phone that has none.
+        if (pickers.size > 1) intent.setPackage(pickers[pickerMisses % pickers.size])
+        try {
+            startActivityForResult(intent, REQ_GAME_TREE)
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivityForResult(treeIntent(TreeFolder.gameFolderHint()), REQ_GAME_TREE)
+            } catch (_: ActivityNotFoundException) {
+                accessProblem = "This phone has no file picker. Use root if the cloud phone offers it."
+                render()
+            }
+        }
+    }
+
+    /**
+     * Keeps a grant that reaches the game's folder. Any other grant is released: a picker that
+     * refuses Android/data opens some other folder, and a player who taps Use This Folder there
+     * would leave the app holding a folder it never reads. The next tap then tries the next picker.
+     */
+    private fun gameFolderPicked(uri: Uri?) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val reached = uri != null && try {
+            contentResolver.takePersistableUriPermission(uri, flags)
+            isGameFolderDocId(DocumentsContract.getTreeDocumentId(uri)) || TreeFolder(this, uri).canReadExport()
+        } catch (_: Exception) {
+            false
+        }
+        if (reached) {
+            settings.gameTree = uri
+            pickerMisses = 0
+            accessProblem = null
+        } else {
+            // The same folder may already be held as the output folder; keep that grant.
+            if (uri != null && uri != settings.outputTree && uri != settings.gameTree) {
+                try { contentResolver.releasePersistableUriPermission(uri, flags) } catch (_: Exception) {}
+            }
+            pickerMisses++
+            val pickers = treePickers().size
+            accessProblem = when {
+                // Android 10 and older restrict no picker: the player only needs to find the folder.
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.R ->
+                    if (uri == null) null else "That was not the game's folder. Tap Grant Game Folder, open $GAME_FILES_RELATIVE, then Use This Folder."
+                pickerMisses < pickers ->
+                    "That was not the game's folder. Tap Grant Game Folder to try the phone's other file picker."
+                uri != null || pickers > 1 ->
+                    "No file picker on this phone gave the game's folder. Use root if the cloud phone offers it."
+                else -> null
+            }
+        }
+        gameCheckedAt = 0
+        render()
+    }
 
     private fun pickOutputFolder() = startActivityForResult(treeIntent(null), REQ_OUTPUT_TREE)
 
@@ -769,12 +845,13 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
+        if (requestCode == REQ_GAME_TREE) {
+            gameFolderPicked(if (resultCode == RESULT_OK) uri else null)
+            return
+        }
         if (resultCode != RESULT_OK || uri == null) return
         contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        when (requestCode) {
-            REQ_GAME_TREE -> settings.gameTree = uri
-            REQ_OUTPUT_TREE -> settings.outputTree = uri
-        }
+        if (requestCode == REQ_OUTPUT_TREE) settings.outputTree = uri
         gameCheckedAt = 0
         render()
     }
